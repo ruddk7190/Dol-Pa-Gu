@@ -1,53 +1,32 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-
-type Message = { role: "user" | "assistant"; content: string };
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport } from "ai";
+import { useState, useEffect, useRef } from "react";
 
 export default function ChatPage() {
-  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  const { messages, sendMessage, status, error } = useChat({
+    transport: new DefaultChatTransport({ api: "/api/chat" }),
+  });
+
+  const isLoading = status === "streaming" || status === "submitted";
+
+  // 새 메시지마다 스크롤 하단 이동
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+  }, [messages, isLoading]);
 
-  const send = async () => {
-    if (!input.trim() || loading) return;
+  const send = () => {
+    const text = input.trim();
+    if (!text || isLoading) return;
 
-    const next: Message[] = [...messages, { role: "user", content: input }];
-    setMessages(next);
+    sendMessage({ text });
     setInput("");
-    setLoading(true);
-
-    // textarea 높이 리셋
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-
-    try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next }),
-      });
-
-      const data = await res.json();
-      if (data.message) {
-        setMessages((prev) => [
-          ...prev,
-          { role: "assistant", content: data.message },
-        ]);
-      }
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        { role: "assistant", content: "잠시 연결이 끊겼어요. 다시 시도해 주세요." },
-      ]);
-    } finally {
-      setLoading(false);
-    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -57,9 +36,8 @@ export default function ChatPage() {
     }
   };
 
-  const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInput(e.target.value);
-    // 자동 높이 조절
     e.target.style.height = "auto";
     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
   };
@@ -84,9 +62,9 @@ export default function ChatPage() {
           </div>
         )}
 
-        {messages.map((msg, i) => (
+        {messages.map((msg) => (
           <div
-            key={i}
+            key={msg.id}
             className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
           >
             <div
@@ -96,13 +74,15 @@ export default function ChatPage() {
                   : "bg-slate-800/80 text-slate-200 rounded-bl-sm"
               }`}
             >
-              {msg.content}
+              {msg.parts.map((part, i) =>
+                part.type === "text" ? <span key={i}>{part.text}</span> : null
+              )}
             </div>
           </div>
         ))}
 
-        {/* 타이핑 인디케이터 */}
-        {loading && (
+        {/* 스트리밍 중 타이핑 인디케이터 */}
+        {status === "submitted" && (
           <div className="flex justify-start">
             <div className="bg-slate-800/80 px-4 py-3.5 rounded-2xl rounded-bl-sm flex gap-1.5 items-center">
               {[0, 1, 2].map((i) => (
@@ -116,6 +96,15 @@ export default function ChatPage() {
           </div>
         )}
 
+        {/* 에러 메시지 */}
+        {error && (
+          <div className="flex justify-start">
+            <div className="max-w-[82%] px-4 py-3 rounded-2xl rounded-bl-sm bg-red-900/30 text-red-300 text-xs leading-relaxed">
+              일시적인 오류가 발생했어요. 잠시 후 다시 시도해 주세요.
+            </div>
+          </div>
+        )}
+
         <div ref={bottomRef} />
       </div>
 
@@ -125,7 +114,7 @@ export default function ChatPage() {
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={handleInput}
+            onChange={handleTextareaChange}
             onKeyDown={handleKeyDown}
             placeholder="오늘 어떤 마음이 드세요?"
             rows={1}
@@ -133,7 +122,7 @@ export default function ChatPage() {
           />
           <button
             onClick={send}
-            disabled={loading || !input.trim()}
+            disabled={isLoading || !input.trim()}
             className="shrink-0 p-3 rounded-xl bg-indigo-600/80 hover:bg-indigo-600 disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-200 active:scale-95"
             aria-label="전송"
           >
